@@ -1,4 +1,4 @@
-import asyncio
+ import asyncio
 import json
 import os
 import re
@@ -10,14 +10,41 @@ from PIL import Image, ImageDraw
 OPENROUTER_API_KEY = os.environ.get("OPENROUTER_API_KEY", "").strip()
 HF_TOKEN = os.environ.get("HF_TOKEN", "").strip()
 HF_MODEL = os.environ.get("HF_MODEL", "black-forest-labs/FLUX.1-schnell").strip()
-VOICE = os.environ.get("TTS_VOICE", "hi-IN-SwaraNeural").strip()
-VIDEO_TOPIC = os.environ.get("VIDEO_TOPIC", "Indian mythology and dramatic battles").strip()
+VOICE = os.environ.get("TTS_VOICE", "hi-IN-MadhurNeural").strip()
+VIDEO_TOPIC = os.environ.get("VIDEO_TOPIC", "Mahabharat - har mukhya patra ki alag kahani").strip()
 
 WIDTH = int(os.environ.get("VIDEO_WIDTH", "1080"))
 HEIGHT = int(os.environ.get("VIDEO_HEIGHT", "1920"))
-TARGET_SECONDS = int(os.environ.get("TARGET_SECONDS", "60"))
+TARGET_SECONDS = int(os.environ.get("TARGET_SECONDS", "330"))
+SCENES_PER_CHAR = int(os.environ.get("SCENES_PER_CHAR", "3"))
 
 os.makedirs("assets", exist_ok=True)
+
+CHARACTERS = [
+    ("Karna", "tyag, danveerata aur abhiman ka dwand"),
+    ("Arjuna", "dharma, krodh aur Kurukshetra ka sankat"),
+    ("Draupadi", "sabha ka apmaan aur agni pratigya"),
+    ("Bhishma", "pratigya, kartavya aur vivashata"),
+    ("Krishna", "neeti, Geeta gyan aur leela"),
+    ("Shakuni", "chal, chhal aur Hastinapur ka vinash"),
+]
+
+CHAR_VOICES = {
+    "Karna": "hi-IN-MadhurNeural",
+    "Arjuna": "hi-IN-MadhurNeural",
+    "Draupadi": "hi-IN-SwaraNeural",
+    "Bhishma": "hi-IN-MadhurNeural",
+    "Krishna": "hi-IN-MadhurNeural",
+    "Shakuni": "hi-IN-MadhurNeural",
+}
+
+EMOTION_VOICE = {
+    "anger": ("+14%", "+35Hz", "+10%"),
+    "heroic": ("+8%", "+20Hz", "+8%"),
+    "cunning": ("-4%", "+12Hz", "+0%"),
+    "sorrow": ("-12%", "-22Hz", "-6%"),
+    "calm": ("-5%", "-8Hz", "-4%"),
+}
 
 PALETTES = [
     ((18, 24, 56), (255, 179, 71), (72, 202, 228)),
@@ -35,34 +62,33 @@ def extract_json(text: str) -> dict:
     return json.loads(match.group(0))
 
 
-def fallback_scenes(topic: str) -> list:
-    return [
+def fallback_character_scenes(character: str, arc: str, count: int) -> list:
+    base = [
         {
-            "text": f"Aaj ki kahani hai {topic} ke sabse romanchak pal ki.",
-            "image_prompt": "mythological golden sky, dramatic vertical 9:16 scene",
+            "character": character,
+            "emotion": "heroic",
+            "text": f"{character} ki kahani {arc} se shuru hoti hai, jahan har faisla itihas badalta hai.",
+            "image_prompt": f"{character} standing in royal Kurukshetra armor, dramatic golden rays",
         },
         {
-            "text": "Shuruwat shant thi, lekin aasman mein achanak badal garajne lage.",
-            "image_prompt": "storm clouds, divine lightning, 9:16 composition",
+            "character": character,
+            "emotion": "anger",
+            "text": f"Jab apmaan aur sankat samne aaya, to {character} ke bheetar ka krodh jag utha.",
+            "image_prompt": f"{character} intense battle expression, crimson lightning, sparks",
         },
         {
-            "text": "Dono paksh aamne-saamne aaye, aur yuddh ki aag bhadak uthi.",
-            "image_prompt": "intense battle sparks, crimson aura, vertical 9:16",
-        },
-        {
-            "text": "Ek aisa daav chala gaya jisne poora khel hi palat diya.",
-            "image_prompt": "cosmic energy shockwave, dramatic lighting, 9:16",
-        },
-        {
-            "text": "Ant mein satya aur dharm ki jeet ne itihas likh diya.",
-            "image_prompt": "sunrise temple glow, triumphant atmosphere, 9:16",
+            "character": character,
+            "emotion": "sorrow",
+            "text": f"Ant mein jeet ho ya haar, {character} ke dil ka dard hamesha amar raha.",
+            "image_prompt": f"{character} alone under twilight sky, emotional shadow, temple ruins",
         },
     ]
+    return [dict(base[i % len(base)]) for i in range(count)]
 
 
-def generate_script() -> dict:
+def generate_character_scenes(character: str, arc: str, count: int) -> list:
     if not OPENROUTER_API_KEY:
-        return {"title": VIDEO_TOPIC, "scenes": fallback_scenes(VIDEO_TOPIC)}
+        return fallback_character_scenes(character, arc, count)
 
     url = "https://openrouter.ai/api/v1/chat/completions"
     headers = {
@@ -70,10 +96,11 @@ def generate_script() -> dict:
         "Content-Type": "application/json",
     }
     prompt = (
-        f"Topic: {VIDEO_TOPIC}. Ek 5 scenes ka Hindi Shorts/Reels script JSON mein banao. "
-        "Har scene ka voiceover 10-12 second bole taaki total ~60s ho. "
+        f"Mahabharat kahani series ke liye {character} ({arc}) par {count} scenes ka Hindi script JSON mein banao. "
+        "Har scene ka voiceover 16-20 second bole (3-4 bhavnatmak vakya). "
+        "emotion sirf inme se ek ho: anger, heroic, cunning, sorrow, calm. "
         "Sirf valid JSON return karo: "
-        '{"title":"...","scenes":[{"text":"...","image_prompt":"stylized mythological scene, vertical 9:16, ..."}]}'
+        '{"scenes":[{"emotion":"heroic","text":"...","image_prompt":"..."}]}'
     )
 
     models = [
@@ -96,27 +123,56 @@ def generate_script() -> dict:
             content = res.json()["choices"][0]["message"]["content"]
             data = extract_json(content)
             scenes = data.get("scenes", [])
-            if len(scenes) >= 3:
-                return data
+            if scenes:
+                cleaned = []
+                for s in scenes[:count]:
+                    cleaned.append(
+                        {
+                            "character": character,
+                            "emotion": (s.get("emotion") or "calm").strip().lower(),
+                            "text": (s.get("text") or "").strip(),
+                            "image_prompt": (s.get("image_prompt") or f"{character} mythological scene").strip(),
+                        }
+                    )
+                return cleaned
         except Exception as e:
-            print(f"Script model failed ({model}): {e}")
+            print(f"Script model failed for {character} ({model}): {e}")
 
-    return {"title": VIDEO_TOPIC, "scenes": fallback_scenes(VIDEO_TOPIC)}
+    return fallback_character_scenes(character, arc, count)
 
 
-def make_local_2d_card(prompt: str, out_path: str, idx: int = 1) -> None:
+def wrap_lines(text: str, width: int = 34, max_lines: int = 6) -> str:
+    words = re.sub(r"\s+", " ", text).strip().split(" ")
+    lines = []
+    cur = ""
+    for w in words:
+        test = f"{cur} {w}".strip()
+        if len(test) <= width:
+            cur = test
+        else:
+            if cur:
+                lines.append(cur)
+            cur = w
+            if len(lines) >= max_lines:
+                break
+    if cur and len(lines) < max_lines:
+        lines.append(cur)
+    return "\n".join(lines)
+
+
+def make_local_2d_card(character: str, emotion: str, text: str, out_path: str, idx: int) -> None:
     bg, accent1, accent2 = PALETTES[(idx - 1) % len(PALETTES)]
     img = Image.new("RGB", (WIDTH, HEIGHT), bg)
     draw = ImageDraw.Draw(img)
 
-    draw.rectangle([60, 120, WIDTH - 60, 132], fill=accent1)
-    draw.text((80, 160), f"SCENE 0{idx}", fill=accent1)
+    draw.rectangle([60, 110, WIDTH - 60, 124], fill=accent1)
+    draw.text((80, 155), f"SCENE {idx:02d}  |  {character.upper()}  |  {emotion.upper()}", fill=accent1)
 
     if idx % 3 == 1:
-        draw.ellipse([WIDTH // 2 - 260, 420, WIDTH // 2 + 260, 940], outline=accent1, width=14)
+        draw.ellipse([WIDTH // 2 - 270, 410, WIDTH // 2 + 270, 950], outline=accent1, width=14)
         draw.ellipse([WIDTH // 2 - 140, 540, WIDTH // 2 + 140, 820], fill=accent2)
     elif idx % 3 == 2:
-        draw.polygon([(WIDTH // 2, 360), (160, 980), (WIDTH - 160, 980)], outline=accent1, width=14)
+        draw.polygon([(WIDTH // 2, 350), (150, 980), (WIDTH - 150, 980)], outline=accent1, width=14)
         draw.rectangle([260, 740, WIDTH - 260, 940], fill=accent2)
     else:
         for k in range(4):
@@ -124,19 +180,24 @@ def make_local_2d_card(prompt: str, out_path: str, idx: int = 1) -> None:
             outline = accent1 if k % 2 == 0 else accent2
             draw.rounded_rectangle([120, y0, WIDTH - 120, y0 + 90], radius=30, outline=outline, width=8)
 
-    draw.rounded_rectangle([60, HEIGHT - 560, WIDTH - 60, HEIGHT - 160], radius=28, fill=(12, 16, 28))
-    clean_prompt = prompt.replace("\n", " ").strip()
-    wrapped = "\n".join(clean_prompt[i : i + 34] for i in range(0, min(len(clean_prompt), 170), 34))
-    draw.text((100, HEIGHT - 500), wrapped, fill=(245, 248, 255))
+    draw.rounded_rectangle([60, HEIGHT - 620, WIDTH - 60, HEIGHT - 140], radius=28, fill=(12, 16, 28))
+    draw.text((100, HEIGHT - 565), f"{character} — {emotion}", fill=accent2)
+    wrapped = wrap_lines(text, width=36, max_lines=7)
+    draw.text((100, HEIGHT - 505), wrapped, fill=(245, 248, 255))
     img.save(out_path)
 
 
-def generate_image(prompt: str, out_path: str, idx: int = 1) -> None:
+def generate_image(character: str, emotion: str, prompt: str, text: str, out_path: str, idx: int) -> None:
+    full_prompt = (
+        f"{character}, Mahabharat mythology, {emotion} expression, {prompt}, "
+        f"scene {idx}, dramatic lighting, vertical 9:16, no text, no watermark"
+    )
+
     if HF_TOKEN:
         try:
             url = f"https://router.huggingface.co/hf-inference/models/{HF_MODEL}"
             headers = {"Authorization": f"Bearer {HF_TOKEN}"}
-            res = requests.post(url, headers=headers, json={"inputs": prompt}, timeout=120)
+            res = requests.post(url, headers=headers, json={"inputs": full_prompt}, timeout=120)
             if res.status_code == 200 and res.content:
                 with open(out_path, "wb") as f:
                     f.write(res.content)
@@ -147,9 +208,7 @@ def generate_image(prompt: str, out_path: str, idx: int = 1) -> None:
             print(f"HF error: {e}")
 
     try:
-        safe_prompt = requests.utils.quote(
-            f"{prompt}, scene {idx}, dramatic lighting, vertical 9:16, clean"
-        )
+        safe_prompt = requests.utils.quote(full_prompt)
         url = f"https://image.pollinations.ai/prompt/{safe_prompt}?width={WIDTH}&height={HEIGHT}&nologo=true"
         res = requests.get(url, timeout=60)
         if res.status_code == 200 and res.content:
@@ -161,19 +220,14 @@ def generate_image(prompt: str, out_path: str, idx: int = 1) -> None:
     except Exception as e:
         print(f"Pollinations error: {e}")
 
-    make_local_2d_card(prompt, out_path, idx)
+    make_local_2d_card(character, emotion, text, out_path, idx)
 
 
-async def generate_voice(text: str, out_mp3: str, idx: int = 1) -> None:
-    moods = [
-        ("+0%", "+0Hz"),
-        ("+6%", "+18Hz"),
-        ("+14%", "+35Hz"),
-        ("-4%", "-15Hz"),
-        ("+4%", "+10Hz"),
-    ]
-    rate, pitch = moods[(idx - 1) % len(moods)]
-    communicate = edge_tts.Communicate(text, VOICE, rate=rate, pitch=pitch)
+async def generate_voice(text: str, out_mp3: str, emotion: str = "calm", character: str = "") -> None:
+    rate, pitch, vol = EMOTION_VOICE.get(emotion.lower(), ("+0%", "+0Hz", "+0%"))
+    voice = CHAR_VOICES.get(character, VOICE)
+    paced_text = text.replace("।", "। ... ").replace(",", ", .. ")
+    communicate = edge_tts.Communicate(paced_text, voice, rate=rate, pitch=pitch, volume=vol)
     await communicate.save(out_mp3)
 
 
@@ -193,7 +247,7 @@ def get_duration(file_path: str) -> float:
 
 
 def make_scene_clip(img_path: str, audio_path: str, out_clip: str, idx: int) -> None:
-    dur = get_duration(audio_path) + 0.4
+    dur = get_duration(audio_path) + 0.5
     frames = max(25, int(dur * 25))
     zoom_expr = "min(zoom+0.0012,1.15)" if idx % 2 == 1 else "if(eq(on,1),1.15,max(zoom-0.0012,1.0))"
 
@@ -216,9 +270,9 @@ def make_scene_clip(img_path: str, audio_path: str, out_clip: str, idx: int) -> 
             "-c:v",
             "libx264",
             "-crf",
-            "20",
+            "21",
             "-preset",
-            "medium",
+            "fast",
             "-pix_fmt",
             "yuv420p",
             "-c:a",
@@ -233,36 +287,47 @@ def make_scene_clip(img_path: str, audio_path: str, out_clip: str, idx: int) -> 
 
 
 def main() -> None:
-    data = generate_script()
-    scenes = list(data.get("scenes", []))
-    if not scenes:
-        scenes = fallback_scenes(VIDEO_TOPIC)
-
-    fb = fallback_scenes(VIDEO_TOPIC)
-    while len(scenes) < 4:
-        scenes.append(fb[len(scenes) % len(fb)])
+    all_scenes = []
+    for character, arc in CHARACTERS:
+        char_scenes = generate_character_scenes(character, arc, SCENES_PER_CHAR)
+        all_scenes.extend(char_scenes)
 
     clips = []
     total_dur = 0.0
-    for i, scene in enumerate(scenes, start=1):
-        text = scene.get("text", "").strip() or fb[(i - 1) % len(fb)]["text"]
-        img_prompt = scene.get("image_prompt", "").strip() or fb[(i - 1) % len(fb)]["image_prompt"]
+    idx = 0
 
-        img_path = f"assets/scene_{i}.png"
-        audio_path = f"assets/voice_{i}.mp3"
-        clip_path = f"assets/clip_{i}.mp4"
+    for scene in all_scenes:
+        idx += 1
+        character = scene.get("character", "Mahabharat").strip()
+        emotion = scene.get("emotion", "calm").strip().lower()
+        text = scene.get("text", "").strip()
+        img_prompt = scene.get("image_prompt", "").strip()
 
-        print(f"Generating scene {i}: {text}")
-        generate_image(img_prompt, img_path, i)
-        asyncio.run(generate_voice(text, audio_path, i))
-        make_scene_clip(img_path, audio_path, clip_path, i)
+        if not text:
+            fb = fallback_character_scenes(character, "Kurukshetra", 1)[0]
+            text = fb["text"]
+            emotion = fb["emotion"]
+            img_prompt = fb["image_prompt"]
+
+        img_path = f"assets/scene_{idx}.png"
+        audio_path = f"assets/voice_{idx}.mp3"
+        clip_path = f"assets/clip_{idx}.mp4"
+
+        print(f"Generating scene {idx} [{character} | {emotion}]: {text}")
+        generate_image(character, emotion, img_prompt, text, img_path, idx)
+        asyncio.run(generate_voice(text, audio_path, emotion, character))
+        make_scene_clip(img_path, audio_path, clip_path, idx)
+
         clips.append(clip_path)
         total_dur += get_duration(clip_path)
+
+        if total_dur >= TARGET_SECONDS and idx >= 12:
+            break
 
     concat_file = "assets/clips.txt"
     with open(concat_file, "w") as f:
         for c in clips:
-            f.write(f"file '{os.path.basename(c)}'\n")
+            f.write(f"file '{os.path.abspath(c)}'\n")
 
     subprocess.run(
         [
@@ -277,9 +342,9 @@ def main() -> None:
             "-c:v",
             "libx264",
             "-crf",
-            "20",
+            "21",
             "-preset",
-            "medium",
+            "fast",
             "-b:v",
             "4000k",
             "-pix_fmt",
@@ -299,4 +364,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-            
