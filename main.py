@@ -12,10 +12,11 @@ HF_TOKEN = os.environ.get("HF_TOKEN", "").strip()
 HF_MODEL = os.environ.get("HF_MODEL", "black-forest-labs/FLUX.1-schnell").strip()
 VOICE = os.environ.get("TTS_VOICE", "hi-IN-SwaraNeural").strip()
 
-os.makedirs("assets", exist_ok=True)
 WIDTH = int(os.environ.get("VIDEO_WIDTH", "1080"))
 HEIGHT = int(os.environ.get("VIDEO_HEIGHT", "1920"))
 TARGET_SECONDS = int(os.environ.get("TARGET_SECONDS", "60"))
+
+os.makedirs("assets", exist_ok=True)
 
 
 def extract_json(text: str) -> dict:
@@ -35,9 +36,10 @@ def generate_script() -> dict:
         "Content-Type": "application/json",
     }
     prompt = (
-        "Ek chhota 5 scenes ka Hindi facts video script JSON mein banao. "
+        "Ek 5 scenes ka Hindi facts Shorts/Reels script JSON mein banao. "
+        "Har scene ka voiceover lagbhag 10-12 second bole taaki total ~60s ho. "
         "Sirf valid JSON return karo: "
-        '{"title":"...","scenes":[{"text":"...","image_prompt":"flat 2D cartoon style, ..."}]}'
+        '{"title":"...","scenes":[{"text":"...","image_prompt":"flat 2D cartoon style, vertical 9:16, ..."}]}'
     )
 
     models = [
@@ -68,13 +70,14 @@ def generate_script() -> dict:
 
 
 def make_local_2d_card(prompt: str, out_path: str, idx_hint: str = "") -> None:
-    img = Image.new("RGB", (1280, 720), (20, 26, 48))
+    img = Image.new("RGB", (WIDTH, HEIGHT), (20, 26, 48))
     draw = ImageDraw.Draw(img)
-    draw.rectangle([0, 440, 1280, 720], fill=(34, 58, 74))
-    draw.ellipse([960, 90, 1160, 290], fill=(245, 196, 81))
-    draw.ellipse([140, 140, 260, 260], fill=(92, 168, 255))
-    draw.text((80, 500), f"2D Scene {idx_hint}".strip(), fill=(255, 255, 255))
-    draw.text((80, 550), prompt[:110], fill=(215, 225, 240))
+    ground_y = int(HEIGHT * 0.65)
+    draw.rectangle([0, ground_y, WIDTH, HEIGHT], fill=(34, 58, 74))
+    draw.ellipse([WIDTH - 280, 140, WIDTH - 80, 340], fill=(245, 196, 81))
+    draw.ellipse([90, 220, 250, 380], fill=(92, 168, 255))
+    draw.text((70, ground_y + 70), f"2D Scene {idx_hint}".strip(), fill=(255, 255, 255))
+    draw.text((70, ground_y + 130), prompt[:70], fill=(215, 225, 240))
     img.save(out_path)
 
 
@@ -87,20 +90,20 @@ def generate_image(prompt: str, out_path: str) -> None:
             if res.status_code == 200 and res.content:
                 with open(out_path, "wb") as f:
                     f.write(res.content)
-                Image.open(out_path).convert("RGB").resize((1280, 720)).save(out_path)
+                Image.open(out_path).convert("RGB").resize((WIDTH, HEIGHT)).save(out_path)
                 return
             print(f"HF image fallback ({res.status_code}): {res.text[:160]}")
         except Exception as e:
             print(f"HF error: {e}")
 
     try:
-        safe_prompt = requests.utils.quote(f"{prompt}, 2d animation background, clean")
-        url = f"https://image.pollinations.ai/prompt/{safe_prompt}?width=1280&height=720&nologo=true"
+        safe_prompt = requests.utils.quote(f"{prompt}, 2d animation background, vertical 9:16, clean")
+        url = f"https://image.pollinations.ai/prompt/{safe_prompt}?width={WIDTH}&height={HEIGHT}&nologo=true"
         res = requests.get(url, timeout=60)
         if res.status_code == 200 and res.content:
             with open(out_path, "wb") as f:
                 f.write(res.content)
-            Image.open(out_path).convert("RGB").resize((1280, 720)).save(out_path)
+            Image.open(out_path).convert("RGB").resize((WIDTH, HEIGHT)).save(out_path)
             return
         print(f"Pollinations skipped ({res.status_code})")
     except Exception as e:
@@ -134,11 +137,9 @@ def make_scene_clip(img_path: str, audio_path: str, out_clip: str, idx: int) -> 
     frames = int(dur * 25)
     zoom_expr = "min(zoom+0.0012,1.15)" if idx % 2 == 1 else "if(eq(on,1),1.15,max(zoom-0.0012,1.0))"
 
-vf = (
-    f"zoompan=z='{zoom_expr}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':"
-    f"d={frames}:s={WIDTH}x{HEIGHT}:fps=25,format=yuv420p"
-)
-
+    vf = (
+        f"zoompan=z='{zoom_expr}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':"
+        f"d={frames}:s={WIDTH}x{HEIGHT}:fps=25,format=yuv420p"
     )
     subprocess.run(
         [
@@ -172,6 +173,7 @@ def main() -> None:
         raise RuntimeError("No scenes returned")
 
     clips = []
+    total_dur = 0.0
     for i, scene in enumerate(scenes, start=1):
         text = scene.get("text", "").strip()
         img_prompt = scene.get("image_prompt", "flat 2D cartoon scene").strip()
@@ -185,6 +187,7 @@ def main() -> None:
         asyncio.run(generate_voice(text, audio_path))
         make_scene_clip(img_path, audio_path, clip_path, i)
         clips.append(clip_path)
+        total_dur += get_duration(clip_path)
 
     concat_file = "assets/clips.txt"
     with open(concat_file, "w") as f:
@@ -213,9 +216,9 @@ def main() -> None:
         ],
         check=True,
     )
-    
-                
+    print(f"DONE: output.mp4 created (~{total_dur:.1f}s, {WIDTH}x{HEIGHT})")
 
 
-
-    
+if __name__ == "__main__":
+    main()
+            
