@@ -196,17 +196,19 @@ def main() -> None:
             "0",
             "-i",
             concat_file,
-            "-c",
-            "copy",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-movflags",
+            "+faststart",
             "output.mp4",
         ],
         check=True,
     )
-    print("DONE: output.mp4 created")
-
-
-if __name__ == "__main__":
-    main()
+    
                 
 
 
