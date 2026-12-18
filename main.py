@@ -13,6 +13,9 @@ HF_MODEL = os.environ.get("HF_MODEL", "black-forest-labs/FLUX.1-schnell").strip(
 VOICE = os.environ.get("TTS_VOICE", "hi-IN-SwaraNeural").strip()
 
 os.makedirs("assets", exist_ok=True)
+WIDTH = int(os.environ.get("VIDEO_WIDTH", "1080"))
+HEIGHT = int(os.environ.get("VIDEO_HEIGHT", "1920"))
+TARGET_SECONDS = int(os.environ.get("TARGET_SECONDS", "60"))
 
 
 def extract_json(text: str) -> dict:
@@ -131,9 +134,11 @@ def make_scene_clip(img_path: str, audio_path: str, out_clip: str, idx: int) -> 
     frames = int(dur * 25)
     zoom_expr = "min(zoom+0.0012,1.15)" if idx % 2 == 1 else "if(eq(on,1),1.15,max(zoom-0.0012,1.0))"
 
-    vf = (
-        f"zoompan=z='{zoom_expr}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':"
-        f"d={frames}:s=1280x720:fps=25,format=yuv420p"
+vf = (
+    f"zoompan=z='{zoom_expr}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':"
+    f"d={frames}:s={WIDTH}x{HEIGHT}:fps=25,format=yuv420p"
+)
+
     )
     subprocess.run(
         [
