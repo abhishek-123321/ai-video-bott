@@ -3,6 +3,7 @@ import json
 import os
 import re
 import subprocess
+import time
 import edge_tts
 import requests
 from PIL import Image, ImageDraw
@@ -187,6 +188,15 @@ def make_local_2d_card(character: str, emotion: str, text: str, out_path: str, i
     img.save(out_path)
 
 
+def _is_valid_image_bytes(data: bytes) -> bool:
+    if not data or len(data) < 2000:
+        return False
+    head = data[:64].lstrip().lower()
+    if head.startswith(b"<!doctype") or head.startswith(b"<html") or head.startswith(b"{"):
+        return False
+    return True
+
+
 def generate_image(character: str, emotion: str, prompt: str, text: str, out_path: str, idx: int) -> None:
     full_prompt = (
         f"{character}, Mahabharat mythology, {emotion} expression, {prompt}, "
@@ -194,33 +204,43 @@ def generate_image(character: str, emotion: str, prompt: str, text: str, out_pat
     )
 
     if HF_TOKEN:
+        url = f"https://router.huggingface.co/hf-inference/models/{HF_MODEL}"
+        headers = {"Authorization": f"Bearer {HF_TOKEN}"}
+        for attempt in range(2):
+            try:
+                res = requests.post(url, headers=headers, json={"inputs": full_prompt}, timeout=120)
+                ctype = (res.headers.get("content-type") or "").lower()
+                if res.status_code == 200 and "image" in ctype and _is_valid_image_bytes(res.content):
+                    with open(out_path, "wb") as f:
+                        f.write(res.content)
+                    Image.open(out_path).convert("RGB").resize((WIDTH, HEIGHT)).save(out_path)
+                    print(f"[IMG OK][HF] scene {idx}")
+                    return
+                print(f"[IMG FAIL][HF] scene {idx} status={res.status_code} ctype={ctype} body={res.text[:140]}")
+            except Exception as e:
+                print(f"[IMG ERR][HF] scene {idx} attempt={attempt+1}: {e}")
+            time.sleep(2)
+
+    safe_prompt = requests.utils.quote(full_prompt)
+    url = f"https://image.pollinations.ai/prompt/{safe_prompt}?width={WIDTH}&height={HEIGHT}&nologo=true"
+    for attempt in range(2):
         try:
-            url = f"https://router.huggingface.co/hf-inference/models/{HF_MODEL}"
-            headers = {"Authorization": f"Bearer {HF_TOKEN}"}
-            res = requests.post(url, headers=headers, json={"inputs": full_prompt}, timeout=120)
-            if res.status_code == 200 and res.content:
+            res = requests.get(url, timeout=75)
+            ctype = (res.headers.get("content-type") or "").lower()
+            if res.status_code == 200 and "image" in ctype and _is_valid_image_bytes(res.content):
                 with open(out_path, "wb") as f:
                     f.write(res.content)
                 Image.open(out_path).convert("RGB").resize((WIDTH, HEIGHT)).save(out_path)
+                print(f"[IMG OK][POLLINATIONS] scene {idx}")
                 return
-            print(f"HF image fallback ({res.status_code}): {res.text[:160]}")
+            print(f"[IMG FAIL][POLLINATIONS] scene {idx} status={res.status_code} ctype={ctype}")
         except Exception as e:
-            print(f"HF error: {e}")
+            print(f"[IMG ERR][POLLINATIONS] scene {idx} attempt={attempt+1}: {e}")
+        time.sleep(2)
 
-    try:
-        safe_prompt = requests.utils.quote(full_prompt)
-        url = f"https://image.pollinations.ai/prompt/{safe_prompt}?width={WIDTH}&height={HEIGHT}&nologo=true"
-        res = requests.get(url, timeout=60)
-        if res.status_code == 200 and res.content:
-            with open(out_path, "wb") as f:
-                f.write(res.content)
-            Image.open(out_path).convert("RGB").resize((WIDTH, HEIGHT)).save(out_path)
-            return
-        print(f"Pollinations skipped ({res.status_code})")
-    except Exception as e:
-        print(f"Pollinations error: {e}")
-
+    print(f"[IMG FALLBACK][CARD] scene {idx} -> using local card")
     make_local_2d_card(character, emotion, text, out_path, idx)
+    time.sleep(1)
 
 
 async def generate_voice(text: str, out_mp3: str, emotion: str = "calm", character: str = "") -> None:
@@ -364,3 +384,4 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+            
