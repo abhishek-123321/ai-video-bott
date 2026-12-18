@@ -2,6 +2,8 @@ name: Make 2D Video
 
 on:
   workflow_dispatch:
+  schedule:
+    - cron: "30 3 * * *"
 
 jobs:
   build:
@@ -13,16 +15,25 @@ jobs:
         with:
           python-version: "3.11"
 
+      - name: Fix leading spaces in main.py
+        run: python -c "s=open('main.py').read().lstrip(); open('main.py','w').write(s)"
+
       - name: Install Python deps
         run: pip install requests edge-tts pillow
 
       - name: Install ffmpeg
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
 
-      - name: Run 2D pipeline
+      - name: Run Mahabharat pipeline
         env:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          TTS_VOICE: "hi-IN-MadhurNeural"
+          VIDEO_TOPIC: "Mahabharat - har mukhya patra ki alag kahani"
+          VIDEO_WIDTH: "1080"
+          VIDEO_HEIGHT: "1920"
+          TARGET_SECONDS: "330"
+          SCENES_PER_CHAR: "3"
         run: python main.py
 
       - name: Upload final video
